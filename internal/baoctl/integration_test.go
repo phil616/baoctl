@@ -300,11 +300,11 @@ func testCLIWithTerminal(t *testing.T, address string) {
 	}
 	if runtime.GOOS == "windows" {
 		certPath := filepath.Join(base, "ca.pem")
-		if err := exec.Command("certutil", "-user", "-addstore", "Root", certPath).Run(); err != nil {
+		if err := exec.Command("certutil", "-addstore", "Root", certPath).Run(); err != nil {
 			t.Fatal("import disposable TLS certificate", err)
 		}
 		defer func() {
-			if err := exec.Command("certutil", "-user", "-delstore", "Root", fmt.Sprintf("%x", sha1.Sum(proxy.Certificate().Raw))).Run(); err != nil {
+			if err := exec.Command("certutil", "-delstore", "Root", fmt.Sprintf("%x", sha1.Sum(proxy.Certificate().Raw))).Run(); err != nil {
 				t.Error("remove disposable TLS certificate", err)
 			}
 		}()
