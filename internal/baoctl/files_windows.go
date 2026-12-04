@@ -100,7 +100,10 @@ func inspectObject(h windows.Handle, directory, private bool) error {
 		return errors.New("缺少受限 DACL")
 	}
 	const deleteChild = 0x40
-	const modify = windows.WRITE_OWNER | windows.WRITE_DAC | windows.DELETE | deleteChild | windows.FILE_WRITE_ATTRIBUTES | windows.FILE_WRITE_EA | windows.GENERIC_ALL | windows.GENERIC_WRITE
+	// ProgramData normally allows Users to write attributes and create children.
+	// Only replacement, ownership and ACL rights on an ancestor can give an
+	// untrusted account control over an already-created private child.
+	const modify = windows.WRITE_OWNER | windows.WRITE_DAC | windows.DELETE | deleteChild | windows.GENERIC_ALL
 	for i := uint16(0); i < acl.AceCount; i++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(acl, uint32(i), &ace); err != nil {
@@ -113,7 +116,7 @@ func inspectObject(h windows.Handle, directory, private bool) error {
 			return errors.New("不支持的访问控制项")
 		}
 		if !trustedSID((*windows.SID)(unsafe.Pointer(&ace.SidStart))) && (private || ace.Mask&modify != 0) {
-			return errors.New("路径允许非授权身份访问或修改")
+			return fmt.Errorf("路径允许非授权身份访问或修改 (SID %s, mask %#x)", (*windows.SID)(unsafe.Pointer(&ace.SidStart)), ace.Mask)
 		}
 	}
 	return nil
