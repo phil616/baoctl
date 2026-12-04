@@ -29,7 +29,10 @@ def interact(args, prompts):
             transcript += data
             pending += data
             if prompts and prompts[0][0] in pending:
-                _, response = prompts.pop(0)
+                label, response = prompts.pop(0)
+                if label == "输入 yes":
+                    other = subprocess.run(prefix + ["status"], capture_output=True, timeout=5)
+                    assert other.returncode and "已有 baoctl".encode() in other.stderr, "missing process lock"
                 proc.write(response + "\r")
                 pending = ""
         assert not prompts and proc.wait() == 0, "interactive command failed"

@@ -64,6 +64,19 @@ func TestOpenBao271Integration(t *testing.T) {
 	} {
 		must(c.call(ctx, "POST", setup.path, root, setup.body, false, nil))
 	}
+	// KV v2 can return HTTP 400 while a newly enabled mount initializes.
+	// Wait on a read before seeding version-sensitive fixtures.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		err := c.call(ctx, "GET", "kv/config", root, nil, false, nil)
+		if err == nil {
+			break
+		}
+		if !isStatus(err, 400) || time.Now().After(deadline) {
+			t.Fatalf("KV v2 mount readiness: %v", err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	for _, app := range []string{"app-a", "app-b", "app-other"} {
 		must(c.call(ctx, "POST", "kv/data/prod/apps/"+app+"/env", root, map[string]any{"data": map[string]string{"PASSWORD": "fictional-test-value", "SPECIAL": `  $foo "x" 'y' \ # = end  `, "EMPTY": ""}}, false, nil))
 	}
