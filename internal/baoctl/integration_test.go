@@ -2,8 +2,10 @@ package baoctl
 
 import (
 	"context"
+	"crypto/sha1"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -223,9 +226,11 @@ func TestOpenBao271Integration(t *testing.T) {
 		t.Fatal("revoked token remains usable")
 	}
 	// Verify Docker's actual --env-file parser without printing test values.
-	cmd := exec.Command("docker", "run", "--rm", "--network", "none", "--env-file", filepath.Join(s.OutputDir, "app-a.env"), "--entrypoint", "/bin/sh", "openbao/openbao:2.7.1", "-c", `test "$PASSWORD" = 'fictional-test-value' && test "$SPECIAL" = '  $foo "x" '\''y'\'' \ # = end  ' && test "${EMPTY+x}:$EMPTY" = 'x:'`)
-	if err := cmd.Run(); err != nil {
-		t.Fatal("Docker env round trip failed", err)
+	if runtime.GOOS == "linux" {
+		cmd := exec.Command("docker", "run", "--rm", "--network", "none", "--env-file", filepath.Join(s.OutputDir, "app-a.env"), "--entrypoint", "/bin/sh", "openbao/openbao:2.7.1", "-c", `test "$PASSWORD" = 'fictional-test-value' && test "$SPECIAL" = '  $foo "x" '\''y'\'' \ # = end  ' && test "${EMPTY+x}:$EMPTY" = 'x:'`)
+		if err := cmd.Run(); err != nil {
+			t.Fatal("Docker env round trip failed", err)
+		}
 	}
 	// Add another app while preserving the existing identity and app permissions.
 	s.Ready = false
@@ -269,6 +274,31 @@ func testCLIWithTerminal(t *testing.T, address string) {
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: proxy.Certificate().Raw})
 	if err := os.WriteFile(filepath.Join(base, "ca.pem"), cert, 0600); err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		certPath := filepath.Join(base, "ca.pem")
+		if err := exec.Command("certutil", "-user", "-addstore", "Root", certPath).Run(); err != nil {
+			t.Fatal("import disposable TLS certificate", err)
+		}
+		defer func() {
+			if err := exec.Command("certutil", "-user", "-delstore", "Root", fmt.Sprintf("%x", sha1.Sum(proxy.Certificate().Raw))).Run(); err != nil {
+				t.Error("remove disposable TLS certificate", err)
+			}
+		}()
+		private, err := testBase()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(private)
+		exe, err := filepath.Abs("../../dist/baoctl-windows-amd64.exe")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("python", "../../scripts/test-windows-tty.py", exe, proxy.URL, private)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("Windows console test: %v: %s", err, output)
+		}
+		return
 	}
 	build := exec.Command("go", "build", "-o", filepath.Join(base, "baoctl"), "../../cmd/baoctl")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")

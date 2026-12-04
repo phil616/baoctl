@@ -2,6 +2,7 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags:
       - 'v*'
 
@@ -17,8 +18,44 @@ defaults:
     shell: bash
 
 jobs:
-  release:
+  windows:
     if: github.event.deleted == false
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: go.mod
+      - name: Build and test Windows amd64
+        run: |
+          go mod verify
+          go vet ./...
+          mkdir -p dist
+          version=$(go run ./cmd/baoctl version)
+          version=${version%$'\r'}
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then version=${GITHUB_REF_NAME#v}; fi
+          go build -trimpath -ldflags "-s -w -X baoctl/internal/baoctl.Version=$version" -o dist/baoctl-windows-amd64.exe ./cmd/baoctl
+          test "$(dist/baoctl-windows-amd64.exe version | tr -d '\r')" = "$version"
+          go test ./...
+      - name: Test Windows CLI with disposable OpenBao
+        shell: pwsh
+        run: |
+          python -m pip install --only-binary=:all: pywinpty==3.0.2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/test-windows.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-amd64
+          path: dist/baoctl-windows-amd64.exe
+          if-no-files-found: error
+  release:
+    needs: windows
+    if: github.ref_type == 'tag' && github.event.deleted == false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -52,6 +89,11 @@ jobs:
       - name: Test with disposable OpenBao
         run: bash scripts/test-integration.sh
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-amd64
+          path: dist
+
       - name: Build Linux amd64 binary
         env:
           CGO_ENABLED: '0'
@@ -63,7 +105,7 @@ jobs:
             -o dist/baoctl-linux-amd64 ./cmd/baoctl
           test "$(dist/baoctl-linux-amd64 version)" = "${RELEASE_TAG#v}"
           cd dist
-          sha256sum baoctl-linux-amd64 > SHA256SUMS
+          sha256sum baoctl-linux-amd64 baoctl-windows-amd64.exe > SHA256SUMS
           sha256sum --check SHA256SUMS
 
       - name: Publish GitHub Release
@@ -88,5 +130,5 @@ jobs:
           fi
 
           gh release upload "$RELEASE_TAG" \
-            dist/baoctl-linux-amd64 dist/SHA256SUMS --clobber
+            dist/baoctl-linux-amd64 dist/baoctl-windows-amd64.exe dist/SHA256SUMS --clobber
           gh release edit "$RELEASE_TAG" --draft=false --prerelease="$prerelease"

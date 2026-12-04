@@ -2,7 +2,7 @@
 
 [文档索引](README.md) · [贡献指南](../CONTRIBUTING.md)
 
-工作流位于 [release.yml](../.github/workflows/release.yml)。推送版本标签后，GitHub Actions 自动测试、构建并发布 GitHub Release。仅构建 **Linux amd64**，不生成其他平台产物或压缩包。
+工作流位于 [release.yml](../.github/workflows/release.yml)。推送版本标签后，GitHub Actions 自动测试、构建并发布 GitHub Release。构建 **Linux amd64 和 Windows amd64**。main 分支推送会先运行 Windows 原生测试；标签发布依赖同一次运行的 Windows 测试和原生构建产物。
 
 ## 前提
 
@@ -26,7 +26,7 @@ git push origin v0.1.0
 1. 检出标签对应的源代码，验证标签格式。
 2. 根据 `go.mod` 配置 Go，校验模块，并运行 `go vet` 和竞态测试。
 3. 启动一次性本地 OpenBao 2.7.1 容器，运行集成测试和终端交互测试；不连接生产 Server。
-4. 使用 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` 构建静态二进制，去除构建路径和调试符号。
+4. 在 Windows runner 运行 NTFS、真实控制台与一次性 OpenBao 测试，保存已验证的 .exe。在 Linux 使用 `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` 构建静态二进制，去除构建路径和调试符号。
 5. 将标签版本注入程序。例如标签 `v0.2.0-rc.1` 的 `baoctl version` 输出 `0.2.0-rc.1`。
 6. 生成 SHA-256 校验文件，建立 Release 草稿，上传全部附件后公开发布，自动生成发布说明。
 
@@ -35,16 +35,17 @@ Release 附件：
 | 文件 | 内容 |
 | --- | --- |
 | `baoctl-linux-amd64` | Linux amd64 可执行二进制 |
-| `SHA256SUMS` | 该二进制的 SHA-256 校验值 |
+| `baoctl-windows-amd64.exe` | 原生 Windows amd64 控制台程序 |
+| `SHA256SUMS` | 两个发行文件的 SHA-256 校验值 |
 
 GitHub 页面自带的 Source code 下载由 GitHub 提供，不属于工作流构建产物。
 
 ## 下载后使用
 
-从同一个 Release 下载两个附件，放入同一目录：
+Windows 用户见 [Windows 安装说明](../README.md#windows-amd64)。Linux 用户从同一个 Release 下载 Linux 文件和校验清单，放入同一目录：
 
 ```bash
-sha256sum --check SHA256SUMS
+grep '  baoctl-linux-amd64$' SHA256SUMS | sha256sum --check
 sudo install -o root -g root -m 0755 ./baoctl-linux-amd64 /usr/local/bin/baoctl
 baoctl version
 ```

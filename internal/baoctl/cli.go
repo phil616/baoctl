@@ -1,7 +1,6 @@
 package baoctl
 
 import (
-	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -14,20 +13,17 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"golang.org/x/sys/unix"
-	"golang.org/x/term"
 )
 
 // Release builds set Version from the tag using the Go linker's -X flag.
-var Version = "0.1.0"
+var Version = "0.3.0"
 
-const usage = `baoctl — 本机 OpenBao 配置同步（Linux amd64）
+const usage = `baoctl — 本机 OpenBao 配置同步（Linux / Windows amd64）
 
-用法：baoctl [--state-dir /etc/baoctl] <命令>
+用法：baoctl [--state-dir DIR] <命令>
 
   init [--address URL] [--machine NAME] [--apps app1,app2]
-       [--username admin] [--output-dir /run/baoctl]
+       [--username admin] [--output-dir DIR]
        [--classified prod|test|dev] [--typename apps|files]
        交互初始化机器身份或恢复接入；应用可留空，--apps 可选
   app add <APP> [--classified prod|test|dev] [--typename apps|files] [--username admin]
@@ -41,10 +37,10 @@ const usage = `baoctl — 本机 OpenBao 配置同步（Linux amd64）
   version
 
 初始化/授权的密码仅从终端隐藏输入，不接受密码参数或环境变量。
-除 help/version 外需 root。KV 路径：kv/<classified>/<typename>/<APP>/env，默认 prod/apps。
-apps 输出：/run/baoctl/<APP>.env[.test|.development]，prod 无后缀。
-files 输出：/run/baoctl/<APP>/<classified>/<FILENAME>，解码并校验 SHA256。
-输出文件 root:root 0600。分类参数需在 app add 与 sync 时一致指定。
+除 help/version 外需 root 或提升的 Windows 管理员权限。KV 路径：kv/<classified>/<typename>/<APP>/env，默认 prod/apps。
+apps 输出：<输出目录>/<APP>.env[.test|.development]，prod 无后缀。
+files 输出：<输出目录>/<APP>/<classified>/<FILENAME>，解码并校验 SHA256。
+输出文件仅供特权身份访问。分类参数需在 app add 与 sync 时一致指定。
 `
 
 func flags(name string, w io.Writer) *flag.FlagSet {
@@ -66,7 +62,7 @@ func parse(f *flag.FlagSet, args []string) error {
 
 func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	global := flags("baoctl", out)
-	dir := global.String("state-dir", "/etc/baoctl", "私有状态目录")
+	dir := global.String("state-dir", "", "私有状态目录")
 	if err := parse(global, args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -85,8 +81,15 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if !slices.Contains([]string{"init", "app", "sync", "status", "doctor"}, args[0]) {
 		return errors.New("未知命令，运行 baoctl help 查看用法")
 	}
-	if os.Geteuid() != 0 {
-		return errors.New("此命令需要 root，请使用 sudo baoctl")
+	if err := requireAdmin(); err != nil {
+		return err
+	}
+	if *dir == "" {
+		state, _, err := defaultDirs()
+		if err != nil {
+			return err
+		}
+		*dir = state
 	}
 	// Do not create state directories for read-only commands on uninitialized hosts.
 	if args[0] != "init" {
@@ -205,22 +208,6 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	return errors.New("未实现的命令")
 }
 
-type terminal struct {
-	f      *os.File
-	reader *bufio.Reader
-	ctx    context.Context
-}
-
-func openTerminal(ctx context.Context) (*terminal, error) {
-	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil || !term.IsTerminal(int(f.Fd())) {
-		if f != nil {
-			f.Close()
-		}
-		return nil, errors.New("管理操作需要交互终端；SSH 请使用 -t，CI 只调用 sync")
-	}
-	return &terminal{f, bufio.NewReader(f), ctx}, nil
-}
 func (t *terminal) line(label, fallback string) (string, error) {
 	if fallback != "" {
 		fmt.Fprintf(t.f, "%s [%s]: ", label, fallback)
@@ -250,69 +237,6 @@ func (t *terminal) line(label, fallback string) (string, error) {
 	}
 	return line, nil
 }
-func (t *terminal) password(ctx context.Context) (password string, err error) {
-	fd := int(t.f.Fd())
-	state, err := unix.IoctlGetTermios(fd, unix.TCGETS)
-	if err != nil {
-		return "", errors.New("无法读取终端状态")
-	}
-	// Disable echo before displaying the prompt: a fast terminal client can
-	// respond immediately. Keep canonical input and signal handling enabled.
-	hidden := *state
-	hidden.Lflag &^= unix.ECHO | unix.ECHONL
-	hidden.Lflag |= unix.ICANON | unix.ISIG
-	hidden.Iflag |= unix.ICRNL
-	if err := unix.IoctlSetTermios(fd, unix.TCSETS, &hidden); err != nil {
-		return "", errors.New("无法关闭终端回显")
-	}
-	defer func() {
-		if restoreErr := unix.IoctlSetTermios(fd, unix.TCSETS, state); restoreErr != nil {
-			password = ""
-			err = errors.Join(err, errors.New("无法恢复终端状态"))
-		}
-	}()
-	if _, err := fmt.Fprint(t.f, "管理员密码（不回显）: "); err != nil {
-		return "", errors.New("无法显示密码提示")
-	}
-	// Poll in this goroutine so cancellation restores the terminal without a
-	// background ReadPassword later overwriting its restored state.
-	var secret []byte
-	defer func() { clear(secret) }()
-	var char [1]byte
-	defer clear(char[:])
-	for {
-		if ctx.Err() != nil {
-			return "", errors.New("密码输入已取消")
-		}
-		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
-		n, pollErr := unix.Poll(fds, 100)
-		if errors.Is(pollErr, unix.EINTR) {
-			continue
-		}
-		if pollErr != nil || fds[0].Revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
-			return "", errors.New("密码读取失败")
-		}
-		if n == 0 {
-			continue
-		}
-		n, readErr := unix.Read(fd, char[:])
-		if errors.Is(readErr, unix.EINTR) {
-			continue
-		}
-		if readErr != nil || n == 0 {
-			return "", errors.New("密码读取失败")
-		}
-		if char[0] == '\n' {
-			fmt.Fprintln(t.f)
-			if len(secret) == 0 {
-				return "", errors.New("密码不能为空")
-			}
-			return string(secret), nil
-		}
-		secret = append(secret, char[0])
-	}
-}
-
 func initialize(ctx context.Context, dir string, args []string, out io.Writer) error {
 	f := flags("init", out)
 	classification := targetFlags(f, "init")
@@ -358,7 +282,7 @@ func initialize(ctx context.Context, dir string, args []string, out io.Writer) e
 		if err != nil {
 			return err
 		}
-		defer t.f.Close()
+		defer t.close()
 		if *address == "" {
 			*address, err = t.line("OpenBao 地址", "https://openbao.example.com")
 			if err != nil {
@@ -379,7 +303,10 @@ func initialize(ctx context.Context, dir string, args []string, out io.Writer) e
 			}
 		}
 		if *output == "" {
-			*output = "/run/baoctl"
+			_, *output, err = defaultDirs()
+			if err != nil {
+				return err
+			}
 		}
 		var id [8]byte
 		if _, err = rand.Read(id[:]); err != nil {
@@ -472,7 +399,7 @@ func withAdmin(ctx context.Context, s *State, username string, out io.Writer, fn
 	if err != nil {
 		return err
 	}
-	defer t.f.Close()
+	defer t.close()
 	var password string
 	username, err = t.line("管理员用户名", username)
 	if err != nil {

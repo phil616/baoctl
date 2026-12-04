@@ -61,7 +61,7 @@ func TestEmptyMachineState(t *testing.T) {
 
 func testState(t *testing.T) (string, *State) {
 	t.Helper()
-	base, err := os.MkdirTemp("", "baoctl-test-")
+	base, err := testBase()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,13 +136,13 @@ func TestStateAndFileSafety(t *testing.T) {
 	if err := os.Remove(target); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(filepath.Join(dir, "state.json"), 0644); err != nil {
+	if err := exposeForTest(filepath.Join(dir, "state.json"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := loadState(dir); err == nil {
 		t.Fatal("public credentials accepted")
 	}
-	if err := os.Chmod(s.OutputDir, 0777); err != nil {
+	if err := exposeForTest(s.OutputDir, 0777); err != nil {
 		t.Fatal(err)
 	}
 	if err := atomicWrite(target, []byte("BAD=x\n")); err == nil {

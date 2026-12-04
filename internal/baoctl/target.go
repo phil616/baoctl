@@ -59,6 +59,9 @@ func (t Target) validate() error {
 	if err := validName(t.Name); err != nil {
 		return err
 	}
+	if !platformFilename(t.Name) {
+		return errors.New("目标名称不能用作本机文件名")
+	}
 	if t.Classified != "prod" && t.Classified != "test" && t.Classified != "dev" {
 		return errors.New("--classified 必须是 prod、test 或 dev")
 	}
@@ -105,7 +108,7 @@ func decodeFile(values map[string]any) (string, []byte, error) {
 	if !bok || !nok || !sok {
 		return "", nil, errors.New("文件类 KV 必须包含 B64、FILENAME、SHA256 三个字符串字段")
 	}
-	if name == "" || name == "." || name == ".." || len(name) > 255 || !utf8.ValidString(name) || strings.ContainsAny(name, "/\\") || strings.ContainsFunc(name, unicode.IsControl) || strings.HasPrefix(name, ".baoctl-") {
+	if !platformFilename(name) || name == "" || name == "." || name == ".." || len(name) > 255 || !utf8.ValidString(name) || strings.ContainsAny(name, "/\\") || strings.ContainsFunc(name, unicode.IsControl) || strings.HasPrefix(name, ".baoctl-") {
 		return "", nil, errors.New("FILENAME 必须是有效的单个文件名，不能包含路径或控制字符，内容已隐藏")
 	}
 	// Accept sha256sum output; discard the space and everything after it.

@@ -70,10 +70,12 @@ uname -m
 
 ## 2. 安装程序
 
+Windows amd64 的下载校验、权限与默认目录见 [Windows 安装说明](../README.md#windows-amd64)。下文命令用于 Linux。
+
 如果本项目 GitHub Releases 已有发行版本，可直接下载 `baoctl-linux-amd64` 和 `SHA256SUMS`，放在同一个目录校验并安装，不必自行构建：
 
 ```bash
-sha256sum --check SHA256SUMS
+grep '  baoctl-linux-amd64$' SHA256SUMS | sha256sum --check
 sudo install -o root -g root -m 0755 ./baoctl-linux-amd64 /usr/local/bin/baoctl
 baoctl version
 ```

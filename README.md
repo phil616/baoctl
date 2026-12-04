@@ -2,7 +2,7 @@
 
 将 OpenBao 中的应用配置同步为 Docker 可用的 env 文件，或还原经过 SHA256 校验的原始文件。
 
-baoctl 是面向 **Debian / Ubuntu · Linux amd64** 的本地 CLI，适用于通过 SSH 和 CI/CD 发布 Docker 应用的场景。它直接通过 HTTPS API 访问 OpenBao，在部署前按需获取配置，无需常驻 OpenBao Agent。
+baoctl 是面向 **Linux amd64 和 Windows amd64** 的本地 CLI，适用于通过 SSH 和 CI/CD 发布 Docker 应用的场景。它直接通过 HTTPS API 访问 OpenBao，在部署前按需获取配置，无需常驻 OpenBao Agent。
 
 [快速开始](#快速开始) · [完整文档](docs/README.md) · [发布说明](docs/releasing.md) · [参与贡献](CONTRIBUTING.md) · [MIT License](LICENSE)
 
@@ -14,7 +14,7 @@ baoctl 是面向 **Debian / Ubuntu · Linux amd64** 的本地 CLI，适用于通
 - **初始化与应用解耦**：先初始化机器，准备好应用后再添加授权。
 - **部署前同步**：自动认证、读取 KV v2 配置、校验格式并原子替换文件。
 - **失败阻断发布**：网络、认证、格式或版本检查失败时返回非零退出码。
-- **单文件分发**：提供 Linux amd64 静态二进制，目标机器无需 Go、Python、jq 或 `bao` CLI。
+- **单文件分发**：提供 Linux 和 Windows amd64 可执行文件，目标机器无需 Go、Python、jq 或 `bao` CLI。
 
 ```text
 OpenBao Web UI 管理应用配置
@@ -67,12 +67,27 @@ sha256sum .env
 
 ## 安装
 
-### 使用 Release 二进制
+### Windows amd64
+
+从同一个 [Release](https://github.com/phil616/baoctl/releases) 下载 `baoctl-windows-amd64.exe` 和 `SHA256SUMS`。在 PowerShell 中校验下载文件：
+
+```powershell
+$exe = 'baoctl-windows-amd64.exe'
+$hash = (Get-FileHash -Algorithm SHA256 $exe).Hash
+if ((Get-Content SHA256SUMS) -notcontains "$hash  $exe") { throw 'SHA256 校验失败' }
+.\baoctl-windows-amd64.exe version
+```
+
+在提升权限的 PowerShell 中运行 `.\baoctl-windows-amd64.exe init`，按提示接入。后续使用同一程序运行 `app add`、`sync`、`doctor` 和 `status`。计划任务可以使用 SYSTEM 执行 `sync`。私有 CA 需由执行账户的 Windows 证书信任库信任。
+
+默认状态文件为 `%ProgramData%\baoctl\state\state.json`；生成的配置位于 `%ProgramData%\baoctl\output`，重启后保留。目录和文件由程序创建，授予本机 Administrators 和 SYSTEM 访问权。自定义目录需位于本地固定 NTFS 卷上，避免重解析点、设备名、短文件名别名和共享可写目录。Windows 主机应独立执行初始化。若主机配置了应用崩溃转储，应在主机策略中排除本程序或按敏感数据管理转储。
+
+### Linux amd64
 
 在本项目的 GitHub **Releases** 页面下载同一版本的 `baoctl-linux-amd64` 和 `SHA256SUMS`，放在同一目录，校验通过后安装：
 
 ```bash
-sha256sum --check SHA256SUMS && \
+grep '  baoctl-linux-amd64$' SHA256SUMS | sha256sum --check && \
   sudo install -o root -g root -m 0755 ./baoctl-linux-amd64 /usr/local/bin/baoctl
 baoctl version
 ```
