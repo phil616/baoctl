@@ -76,9 +76,16 @@ func trustedSID(sid *windows.SID) bool {
 		sid.String() == "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")
 }
 
-// Ancestors may grant traversal and creation of new children (e.g. ProgramData).
-// Their owner and ACL must prevent replacement of existing protected children.
-func inspectObject(h windows.Handle, directory, private bool) error {
+// Refuse these grants to any identity outside the trusted system principals.
+const (
+	privateRights windows.ACCESS_MASK = ^windows.ACCESS_MASK(0)
+	// The drive root and system ProgramData folder normally permit creating
+	// children. Every child is independently checked before use.
+	systemAncestorRights windows.ACCESS_MASK = windows.WRITE_OWNER | windows.WRITE_DAC | windows.DELETE | 0x40 /* FILE_DELETE_CHILD */ | windows.GENERIC_ALL
+	ancestorRights                           = systemAncestorRights | windows.FILE_WRITE_ATTRIBUTES | windows.FILE_WRITE_EA | windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | windows.GENERIC_WRITE
+)
+
+func inspectObject(h windows.Handle, directory bool, forbidden windows.ACCESS_MASK) error {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
 		return err
@@ -99,11 +106,6 @@ func inspectObject(h windows.Handle, directory, private bool) error {
 	if err != nil || acl == nil {
 		return errors.New("缺少受限 DACL")
 	}
-	const deleteChild = 0x40
-	// ProgramData normally allows Users to write attributes and create children.
-	// Only replacement, ownership and ACL rights on an ancestor can give an
-	// untrusted account control over an already-created private child.
-	const modify = windows.WRITE_OWNER | windows.WRITE_DAC | windows.DELETE | deleteChild | windows.GENERIC_ALL
 	for i := uint16(0); i < acl.AceCount; i++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(acl, uint32(i), &ace); err != nil {
@@ -115,14 +117,14 @@ func inspectObject(h windows.Handle, directory, private bool) error {
 		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
 			return errors.New("不支持的访问控制项")
 		}
-		if !trustedSID((*windows.SID)(unsafe.Pointer(&ace.SidStart))) && (private || ace.Mask&modify != 0) {
+		if !trustedSID((*windows.SID)(unsafe.Pointer(&ace.SidStart))) && ace.Mask&forbidden != 0 {
 			return fmt.Errorf("路径允许非授权身份访问或修改 (SID %s, mask %#x)", (*windows.SID)(unsafe.Pointer(&ace.SidStart)), ace.Mask)
 		}
 	}
 	return nil
 }
 
-func inspectPath(path string, directory, private bool) error {
+func inspectPath(path string, directory bool, forbidden windows.ACCESS_MASK) error {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err
@@ -132,7 +134,7 @@ func inspectPath(path string, directory, private bool) error {
 		return &os.PathError{Op: "检查", Path: path, Err: err}
 	}
 	defer windows.CloseHandle(h)
-	return inspectObject(h, directory, private)
+	return inspectObject(h, directory, forbidden)
 }
 
 func secureDir(path string, create bool) error {
@@ -151,12 +153,23 @@ func secureDir(path string, create bool) error {
 	if !strings.EqualFold(windows.UTF16ToString(fs[:]), "NTFS") {
 		return errors.New("仅支持 NTFS")
 	}
-	if err := inspectPath(current, true, false); err != nil {
+	if err := inspectPath(current, true, systemAncestorRights); err != nil {
+		return err
+	}
+	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
+	if err != nil {
 		return err
 	}
 	for _, part := range strings.Split(path[3:], `\`) {
 		current = filepath.Join(current, part)
-		err := inspectPath(current, true, current == path)
+		forbidden := ancestorRights
+		if strings.EqualFold(current, programData) {
+			forbidden = systemAncestorRights
+		}
+		if current == path {
+			forbidden = privateRights
+		}
+		err := inspectPath(current, true, forbidden)
 		if errors.Is(err, os.ErrNotExist) && create {
 			sa, e := privateAttributes()
 			if e != nil {
@@ -166,7 +179,7 @@ func secureDir(path string, create bool) error {
 			if e = windows.CreateDirectory(p, sa); e != nil && e != windows.ERROR_ALREADY_EXISTS {
 				return e
 			}
-			err = inspectPath(current, true, current == path)
+			err = inspectPath(current, true, forbidden)
 		}
 		if err != nil {
 			return fmt.Errorf("检查目录 %s: %w", current, err)
@@ -175,7 +188,7 @@ func secureDir(path string, create bool) error {
 	return nil
 }
 
-func checkFile(path string) error { return inspectPath(path, false, true) }
+func checkFile(path string) error { return inspectPath(path, false, privateRights) }
 
 func privateFile(path string, disposition uint32) (*os.File, error) {
 	p, err := windows.UTF16PtrFromString(path)
@@ -190,7 +203,7 @@ func privateFile(path string, disposition uint32) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := inspectObject(h, false, true); err != nil {
+	if err := inspectObject(h, false, privateRights); err != nil {
 		windows.CloseHandle(h)
 		return nil, err
 	}

@@ -2,11 +2,19 @@ package baoctl
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha1"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -264,7 +272,22 @@ func TestOpenBao271Integration(t *testing.T) {
 func testCLIWithTerminal(t *testing.T, address string) {
 	t.Helper()
 	upstream, _ := url.Parse(address)
-	proxy := httptest.NewTLSServer(httputil.NewSingleHostReverseProxy(upstream))
+	proxy := httptest.NewUnstartedServer(httputil.NewSingleHostReverseProxy(upstream))
+	if runtime.GOOS == "windows" {
+		// The runner temporarily trusts this certificate. Generate a fresh key
+		// instead of installing the publicly known httptest fixture.
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "baoctl disposable integration"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true, IsCA: true}
+		der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	}
+	proxy.StartTLS()
 	defer proxy.Close()
 	base, err := os.MkdirTemp("", "baoctl-cli-test-")
 	if err != nil {

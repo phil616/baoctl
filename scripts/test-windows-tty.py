@@ -1,5 +1,6 @@
 """Exercise the release executable with a real Windows pseudo console."""
 from pathlib import Path
+import select
 import subprocess
 import sys
 import time
@@ -18,7 +19,9 @@ def interact(args, prompts):
     try:
         while proc.isalive():
             if time.monotonic() >= deadline:
-                raise AssertionError("console timeout")
+                raise AssertionError(f"console timeout waiting for {prompts[0][0] if prompts else 'exit'}")
+            if not select.select([proc.fileobj], [], [], .25)[0]:
+                continue
             try:
                 data = proc.read(4096)
             except EOFError:
