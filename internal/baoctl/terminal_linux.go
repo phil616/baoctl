@@ -23,11 +23,11 @@ func openTerminal(ctx context.Context) (*terminal, error) {
 		if f != nil {
 			f.Close()
 		}
-		return nil, errors.New("管理操作需要交互终端；SSH 请使用 -t，CI 只调用 sync")
+		return nil, errors.New("交互输入需要终端；通过 SSH 操作时请使用 -t")
 	}
 	return &terminal{f, bufio.NewReader(f), ctx}, nil
 }
-func (t *terminal) password(ctx context.Context) (password string, err error) {
+func (t *terminal) password(ctx context.Context, label string) (password string, err error) {
 	fd := int(t.f.Fd())
 	state, err := unix.IoctlGetTermios(fd, unix.TCGETS)
 	if err != nil {
@@ -48,7 +48,7 @@ func (t *terminal) password(ctx context.Context) (password string, err error) {
 			err = errors.Join(err, errors.New("无法恢复终端状态"))
 		}
 	}()
-	if _, err := fmt.Fprint(t.f, "管理员密码（不回显）: "); err != nil {
+	if _, err := fmt.Fprintf(t.f, "%s（不回显）: ", label); err != nil {
 		return "", errors.New("无法显示密码提示")
 	}
 	// Poll in this goroutine so cancellation restores the terminal without a

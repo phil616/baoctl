@@ -21,7 +21,7 @@ type terminal struct {
 func openTerminal(ctx context.Context) (*terminal, error) {
 	input, err := os.OpenFile("CONIN$", os.O_RDWR, 0)
 	if err != nil {
-		return nil, errors.New("管理操作需要 Windows 交互控制台")
+		return nil, errors.New("交互输入需要 Windows 控制台")
 	}
 	output, err := os.OpenFile("CONOUT$", os.O_RDWR, 0)
 	if err != nil {
@@ -42,7 +42,7 @@ type consoleEvent struct {
 
 var readConsoleInput = windows.NewLazySystemDLL("kernel32.dll").NewProc("ReadConsoleInputW")
 
-func (t *terminal) password(ctx context.Context) (password string, err error) {
+func (t *terminal) password(ctx context.Context, label string) (password string, err error) {
 	h := windows.Handle(t.input.Fd())
 	var original uint32
 	if err = windows.GetConsoleMode(h, &original); err != nil {
@@ -58,7 +58,7 @@ func (t *terminal) password(ctx context.Context) (password string, err error) {
 			err = errors.Join(err, e)
 		}
 	}()
-	if _, err = fmt.Fprint(t.f, "管理员密码（不回显）: "); err != nil {
+	if _, err = fmt.Fprintf(t.f, "%s（不回显）: ", label); err != nil {
 		return "", err
 	}
 	var secret []uint16

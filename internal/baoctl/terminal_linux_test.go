@@ -45,7 +45,7 @@ func TestPasswordTerminal(t *testing.T) {
 			}
 			done := make(chan result, 1)
 			go func() {
-				password, err := terminal.password(ctx)
+				password, err := terminal.password(ctx, "管理员密码")
 				done <- result{password, err}
 			}()
 			var transcript strings.Builder

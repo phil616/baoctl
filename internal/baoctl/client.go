@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,12 +53,16 @@ func validateAddress(address string) error {
 }
 
 func NewClient(address string) (*Client, error) {
+	return newClient(address, nil)
+}
+
+func newClient(address string, roots *x509.CertPool) (*Client, error) {
 	if err := validateAddress(address); err != nil {
 		return nil, err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots}
 	return &Client{strings.TrimRight(address, "/"), &http.Client{
 		Transport: transport, Timeout: 20 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
@@ -113,6 +118,7 @@ type authResponse struct {
 		Token    string   `json:"client_token"`
 		Policies []string `json:"policies"`
 		Lease    int      `json:"lease_duration"`
+		Type     string   `json:"token_type"`
 	} `json:"auth"`
 }
 
@@ -123,6 +129,10 @@ func (c *Client) login(ctx context.Context, path string, body any) (authResponse
 		err = errors.New("登录未返回有效 Token")
 	}
 	return r, err
+}
+
+func (c *Client) userpassLogin(ctx context.Context, mount, username, password string) (authResponse, error) {
+	return c.login(ctx, "auth/"+mount+"/login/"+url.PathEscape(username), map[string]string{"password": password})
 }
 
 func (c *Client) revoke(token string) error {

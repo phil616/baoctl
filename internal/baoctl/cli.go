@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -16,9 +15,9 @@ import (
 )
 
 // Release builds set Version from the tag using the Go linker's -X flag.
-var Version = "0.3.0"
+var Version = "0.4.0"
 
-const usage = `baoctl — 本机 OpenBao 配置同步（Linux / Windows amd64）
+const usage = `baoctl — OpenBao 配置同步与证书签发（Linux / Windows amd64）
 
 用法：baoctl [--state-dir DIR] <命令>
 
@@ -34,10 +33,14 @@ const usage = `baoctl — 本机 OpenBao 配置同步（Linux / Windows amd64）
        仅查看本地登记及文件状态，不证明配置是最新版本
   doctor
        检查连接、机器认证、所有登记目标读取及格式，不写文件
+  pki sign --address URL --username USER --role ROLE --csr FILE
+       [--auth-mount userpass] [--mount pki] [--cel] [--ttl 720h]
+       [--ca-cert FILE] [--format pem|json]
+       登录 OpenBao 用户并提交现有 PEM CSR；标准输出为叶证书或含证书链的 JSON
   version
 
-初始化/授权的密码仅从终端隐藏输入，不接受密码参数或环境变量。
-除 help/version 外需 root 或提升的 Windows 管理员权限。KV 路径：kv/<classified>/<typename>/<APP>/env，默认 prod/apps。
+OpenBao 密码仅从终端隐藏输入。pki sign 无需 init 或本机提权。
+配置同步相关命令需 root 或提升的 Windows 管理员权限。KV 路径：kv/<classified>/<typename>/<APP>/env，默认 prod/apps。
 apps 输出：<输出目录>/<APP>.env[.test|.development]，prod 无后缀。
 files 输出：<输出目录>/<APP>/<classified>/<FILENAME>，解码并校验 SHA256。
 输出文件仅供特权身份访问。分类参数需在 app add 与 sync 时一致指定。
@@ -77,6 +80,16 @@ func Run(ctx context.Context, args []string, out, errOut io.Writer) error {
 	if args[0] == "version" {
 		fmt.Fprintln(out, Version)
 		return nil
+	}
+	if args[0] == "pki" {
+		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
+			fmt.Fprint(out, usage)
+			return nil
+		}
+		if len(args) < 2 || args[1] != "sign" {
+			return errors.New("用法：baoctl pki sign --address URL --username USER --role ROLE --csr FILE")
+		}
+		return runPKISign(ctx, args[2:], out, errOut)
 	}
 	if !slices.Contains([]string{"init", "app", "sync", "status", "doctor"}, args[0]) {
 		return errors.New("未知命令，运行 baoctl help 查看用法")
@@ -415,11 +428,11 @@ func withAdmin(ctx context.Context, s *State, username string, out io.Writer, fn
 	if err := c.health(ctx); err != nil {
 		return err
 	}
-	password, err = t.password(ctx)
+	password, err = t.password(ctx, "管理员密码")
 	if err != nil {
 		return err
 	}
-	r, err := c.login(ctx, "auth/userpass/login/"+url.PathEscape(username), map[string]string{"password": password})
+	r, err := c.userpassLogin(ctx, "userpass", username, password)
 	password = ""
 	if err != nil {
 		return err

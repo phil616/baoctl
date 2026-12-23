@@ -1,6 +1,6 @@
 # baoctl
 
-将 OpenBao 中的应用配置同步为 Docker 可用的 env 文件，或还原经过 SHA256 校验的原始文件。
+将 OpenBao 中的应用配置同步为 Docker 可用的 env 文件，或还原经过 SHA256 校验的原始文件。也可以用 OpenBao 用户登录并提交现有 CSR 签发证书。
 
 baoctl 是面向 **Linux amd64 和 Windows amd64** 的本地 CLI，适用于通过 SSH 和 CI/CD 发布 Docker 应用的场景。它直接通过 HTTPS API 访问 OpenBao，在部署前按需获取配置，无需常驻 OpenBao Agent。
 
@@ -13,6 +13,7 @@ baoctl 是面向 **Linux amd64 和 Windows amd64** 的本地 CLI，适用于通�
 - **多应用管理**：一台机器管理多个应用，每个应用生成独立 env 文件。
 - **初始化与应用解耦**：先初始化机器，准备好应用后再添加授权。
 - **部署前同步**：自动认证、读取 KV v2 配置、校验格式并原子替换文件。
+- **PKI 证书签发**：使用独立的 Userpass 账号调用普通或 CEL 签发角色，获取叶证书和 CA 链。
 - **失败阻断发布**：网络、认证、格式或版本检查失败时返回非零退出码。
 - **单文件分发**：提供 Linux 和 Windows amd64 可执行文件，目标机器无需 Go、Python、jq 或 `bao` CLI。
 
@@ -198,9 +199,10 @@ flock -n 9
 | `baoctl sync <APP> --expect-version 7` | 要求当前 KV 版本为 7，否则失败 |
 | `baoctl status` | 查看本地登记和文件状态 |
 | `baoctl doctor` | 检查连接、机器认证及已登记应用的读取与格式 |
+| `baoctl pki sign --address URL --username USER --role ROLE --csr FILE` | 用 OpenBao 用户提交现有 CSR，无需本机提权或初始化 |
 | `baoctl help` / `baoctl version` | 查看帮助 / 版本 |
 
-除帮助和版本外，命令均需 root 权限，可按需加 `sudo`。`--expect-version` 校验当前版本，不下载指定历史版本。
+配置同步相关命令在 Linux 上需要 root 权限，在 Windows 上需要提升的管理员权限。`--expect-version` 校验当前 KV 版本。
 
 ## 安全与使用边界
 
@@ -220,6 +222,7 @@ flock -n 9
 | [文档索引](docs/README.md) | 按使用场景查找文档 |
 | [完整使用指南](docs/user-guide.md) | 前置准备、安装、Web UI 创建应用、多应用管理与 CI/CD |
 | [多环境与文件类密钥](docs/classified-files.md) | 分类参数、输出路径、Base64 和 SHA256 契约 |
+| [证书签发](docs/pki.md) | Userpass 登录、PKI 和 CEL 角色、私有 CA 信任及证书链输出 |
 | [运维说明](docs/operations.md) | 凭据生命周期、排错、恢复、升级与备份 |
 | [设计与安全边界](docs/design.md) | API 同步流程、身份权限、文件与网络保护 |
 | [发布说明](docs/releasing.md) | GitHub 标签发版与二进制下载 |
